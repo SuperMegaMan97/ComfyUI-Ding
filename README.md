@@ -1,5 +1,9 @@
 # 🔔 ComfyUI-Ding
 
+<p align="center">
+  <img src="https://github.com/SuperMegaMan97/ComfyUI-Ding/blob/main/Icon.webp" alt="ComfyUI-TreeStyles icon" width="256" />
+</p>
+
 **A little sound to let you know when your workflow is done.**
 
 Ever start a generation in ComfyUI, switch to another window, and forget to check back? ComfyUI-Ding is a lightweight notification node that lets you hear when your workflow reaches a particular point or fails anywhere during execution.
