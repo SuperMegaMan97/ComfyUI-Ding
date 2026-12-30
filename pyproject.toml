@@ -1,7 +1,7 @@
 [project]
 name = "ComfyUI-Ding"
-version = "1.0.1"
-description = "Simple In-Line Sound Notification Node for ComfyUI."
+version = "1.0.2"
+description = "In-Line Sound Notification Node for ComfyUI."
 license = { text = "MIT" }
 requires-python = ">=3.9"
 dependencies = []
