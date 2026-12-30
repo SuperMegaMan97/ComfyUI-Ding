@@ -1,18 +1,19 @@
 import logging
 import math
 import os
-import platform
 import subprocess
+import sys
 import threading
 from functools import wraps
 from pathlib import Path
 
-LOGGER = logging.getLogger("ComfyUI-Ding")
+NODE_NAME = "ComfyUI-Ding"
+LOGGER = logging.getLogger(NODE_NAME)
 SOUNDS_DIR = Path(__file__).resolve().parent / "Sounds"
 SUPPORTED_EXTENSIONS = {".wav", ".mp3", ".ogg"}
 NO_SOUNDS = "(No sounds found)"
-DEFAULT_SUCCESS = "Wow.wav"
-DEFAULT_FAILURE = "Fail.wav"
+DEFAULT_SUCCESS = "Ding.mp3"
+DEFAULT_FAILURE = "Fail.mp3"
 DEFAULT_VOLUME = 0.75
 
 
@@ -27,108 +28,85 @@ ANY = AnyType("*")
 
 
 def _sound_path(name: str) -> Path:
-    """Resolve only supported audio files directly inside Sounds."""
-    path = (SOUNDS_DIR / name).resolve()
+    """Only allow audio files directly inside Sounds, including resolved links."""
+    file = Path(name)
+    invalid = f"Invalid or missing sound: {name!r}"
+    if file.name != name or file.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        raise ValueError(invalid)
+
+    path = (SOUNDS_DIR / file).resolve()
     if (
         path.parent != SOUNDS_DIR.resolve()
-        or Path(name).name != name
-        or Path(name).suffix.lower() not in SUPPORTED_EXTENSIONS
         or path.suffix.lower() not in SUPPORTED_EXTENSIONS
         or not path.is_file()
     ):
-        raise ValueError(f"Invalid or missing sound: {name!r}")
+        raise ValueError(invalid)
     return path
 
 
 def _list_sound_files() -> list[str]:
+    sounds = []
     try:
-        SOUNDS_DIR.mkdir(parents=True, exist_ok=True)
-        sounds = []
-        for path in SOUNDS_DIR.iterdir():
+        SOUNDS_DIR.mkdir(exist_ok=True)
+        for file in SOUNDS_DIR.iterdir():
             try:
-                _sound_path(path.name)
+                _sound_path(file.name)
+                sounds.append(file.name)
             except (ValueError, OSError, RuntimeError):
                 continue
-            sounds.append(path.name)
-        return sorted(sounds)
     except OSError as exc:
         LOGGER.warning("Unable to read the Sounds folder: %s", exc)
-        return []
+    return sorted(sounds)
 
 
-def _run_player(command: list[str]) -> None:
-    """Wait for a player in the background thread, not the workflow."""
-    subprocess.run(
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=True,
-    )
+def _players(filename: str, volume: float):
+    yield ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error",
+           "-volume", str(round(volume * 100)), filename]
+    if sys.platform == "darwin":
+        yield ["afplay", "-v", str(volume), filename]
+    elif sys.platform == "linux":
+        yield ["paplay", f"--volume={round(volume * 65536)}", filename]
+        yield ["aplay", filename]
 
 
-def _play_sound(name: str, volume: float) -> None:
-    path = _sound_path(name)
-    filename = str(path)
-    system = platform.system()
-
-    # FFplay provides consistent format and volume support across platforms.
-    commands = [
-        [
-            "ffplay", "-nodisp", "-autoexit", "-loglevel", "error",
-            "-volume", str(round(volume * 100)), filename,
-        ]
-    ]
-
-    if system == "Darwin":
-        commands.append(["afplay", "-v", str(volume), filename])
-    elif system == "Linux":
-        commands.extend([
-            ["paplay", f"--volume={round(volume * 65536)}", filename],
-            ["aplay", filename],
-        ])
-
-    errors = []
-    for command in commands:
-        try:
-            _run_player(command)
-            return
-        except (OSError, subprocess.CalledProcessError) as exc:
-            errors.append(f"{command[0]}: {exc}")
-
-    if system == "Windows":
-        # Native fallbacks do not provide per-sound volume adjustment.
-        try:
-            if path.suffix.lower() == ".wav":
-                import winsound
-
-                winsound.PlaySound(filename, winsound.SND_FILENAME)
-            else:
-                os.startfile(filename)  # type: ignore[attr-defined]
-            return
-        except (OSError, RuntimeError) as exc:
-            errors.append(f"Windows audio: {exc}")
-
-    raise RuntimeError("; ".join(errors))
-
-
-def _notify_worker(sound: str, volume: float) -> None:
+def _play_sound(sound: str, volume: float) -> None:
     try:
-        _play_sound(sound, volume)
-    except (ValueError, OSError, RuntimeError) as exc:
+        path = _sound_path(sound)
+        filename = str(path)
+        errors = []
+        for command in _players(filename, volume):
+            try:
+                subprocess.run(command, check=True, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except (OSError, subprocess.CalledProcessError) as exc:
+                errors.append(f"{command[0]}: {exc}")
+
+        if sys.platform != "win32":
+            raise RuntimeError("; ".join(errors))
+        if path.suffix.lower() == ".wav":
+            import winsound
+
+            winsound.PlaySound(filename, winsound.SND_FILENAME)
+        else:
+            os.startfile(filename)
+    except (ValueError, OSError, RuntimeError, ImportError) as exc:
         LOGGER.warning("Unable to play %r: %s", sound, exc)
 
 
+def _volume(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
 def _schedule_sound(sound: str, volume: float) -> None:
-    volume = max(0.0, min(1.0, float(volume)))
     if volume <= 0.0 or sound == NO_SOUNDS:
         return
 
     try:
         threading.Thread(
-            target=_notify_worker,
+            target=_play_sound,
             args=(sound, volume),
-            name="ComfyUI-Ding",
+            name=NODE_NAME,
             daemon=True,
         ).start()
     except RuntimeError as exc:
@@ -140,7 +118,7 @@ def _notify_workflow_failure(prompt: dict) -> None:
     notified = set()
 
     for node in prompt.values():
-        if node.get("class_type") != "ComfyUI-Ding":
+        if node.get("class_type") != NODE_NAME:
             continue
 
         inputs = node.get("inputs", {})
@@ -156,7 +134,7 @@ def _notify_workflow_failure(prompt: dict) -> None:
             LOGGER.warning("Failure and Volume must be direct widget values for failure alerts.")
             continue
 
-        settings = (sound, max(0.0, min(1.0, float(volume))))
+        settings = (sound, _volume(volume))
         if settings not in notified:
             notified.add(settings)
             _schedule_sound(*settings)
@@ -205,22 +183,19 @@ class ComfyUIDing:
     @classmethod
     def INPUT_TYPES(cls):
         choices = _list_sound_files() or [NO_SOUNDS]
-        sound_tooltip = "Accepts WAV, MP3, and OGG."
-        failure_tooltip = "Plays if any node causes the submitted workflow to fail."
+
+        def sound_menu(default, tooltip):
+            return choices, {
+                "default": default if default in choices else choices[0],
+                "tooltip": tooltip,
+                "alt_text": tooltip,
+            }
 
         return {
             "required": {
-                "*": (ANY, {"tooltip": "Any input; passed through unchanged."}),
-                "Success": (choices, {
-                    "default": DEFAULT_SUCCESS if DEFAULT_SUCCESS in choices else choices[0],
-                    "tooltip": sound_tooltip,
-                    "alt_text": sound_tooltip,
-                }),
-                "Failure": (choices, {
-                    "default": DEFAULT_FAILURE if DEFAULT_FAILURE in choices else choices[0],
-                    "tooltip": failure_tooltip,
-                    "alt_text": failure_tooltip,
-                }),
+                "*": (ANY, {"tooltip": "Any input passed through unchanged."}),
+                "Success": sound_menu(DEFAULT_SUCCESS, "Accepts WAV, MP3, and OGG."),
+                "Failure": sound_menu(DEFAULT_FAILURE, "Plays if any node causes the workflow to fail."),
                 "Volume": ("FLOAT", {
                     "default": DEFAULT_VOLUME,
                     "min": 0.0,
@@ -239,9 +214,9 @@ class ComfyUIDing:
     OUTPUT_NODE = True
 
     def notify(self, Success: str, Failure: str, Volume: float = DEFAULT_VOLUME, **kwargs):
-        _schedule_sound(Success, Volume)
+        _schedule_sound(Success, _volume(Volume))
         return (kwargs["*"],)
 
 
-NODE_CLASS_MAPPINGS = {"ComfyUI-Ding": ComfyUIDing}
-NODE_DISPLAY_NAME_MAPPINGS = {"ComfyUI-Ding": "ComfyUI-Ding"}
+NODE_CLASS_MAPPINGS = {NODE_NAME: ComfyUIDing}
+NODE_DISPLAY_NAME_MAPPINGS = {NODE_NAME: NODE_NAME}

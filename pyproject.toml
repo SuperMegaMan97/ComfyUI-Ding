@@ -1,6 +1,6 @@
 [project]
 name = "ComfyUI-Ding"
-version = "1.0.0"
+version = "1.0.1"
 description = "Simple In-Line Sound Notification Node for ComfyUI."
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -17,5 +17,5 @@ Repository = "https://github.com/SuperMegaMan97/ComfyUI-Ding"
 [tool.comfy]
 PublisherId = "supermegaman97"
 DisplayName = "ComfyUI-Ding"
-Icon = "https://github.com/SuperMegaMan97/ComfyUI-Ding/blob/main/Icon.webp"
+Icon = "https://github.com/SuperMegaMan97/ComfyUI-Ding/blob/main/Icon.webp?raw=true"
 includes = []
