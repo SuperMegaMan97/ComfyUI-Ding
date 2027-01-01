@@ -1,5 +1,11 @@
 # 🔔 ComfyUI-Ding
 
+<div align="right">
+  <a href="https://ko-fi.com/supermegaman">
+    <img src="https://img.shields.io/badge/Ko--fi-F16061?style=flat&logo=ko-fi&logoColor=white" alt="Ko-fi" height="24" />
+  </a>
+</div>
+
 <p align="center">
   <img src="Icon.webp" alt="ComfyUI-Ding icon" width="256" />
 </p>
